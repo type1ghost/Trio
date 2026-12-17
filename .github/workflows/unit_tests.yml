@@ -5,15 +5,30 @@ name: zzz [DO NOT RUN] Automated unit tests
 on:
   workflow_call:
 
+env:
+  XCODE_APP: /Applications/Xcode_27.app
+
 jobs:
   algorithm-package:
     name: Algorithm Package (swift test)
-    runs-on: xcode-27
+    runs-on: [self-hosted, macOS, ARM64]
     if: github.repository_owner == 'nightscout'
 
     steps:
-      - name: Select Xcode version
-        run: sudo xcode-select -s /Applications/Xcode_27.0.app/Contents/Developer
+      - name: Select Xcode 27
+        run: echo "DEVELOPER_DIR=$XCODE_APP/Contents/Developer" >> "$GITHUB_ENV"
+
+      - name: Verify Xcode version
+        run: |
+          if ! XCODE_VERSION_OUTPUT=$(xcodebuild -version 2>&1); then
+            echo "::error::Unable to run xcodebuild with XCODE_APP=$XCODE_APP: $XCODE_VERSION_OUTPUT"
+            exit 1
+          fi
+          XCODE_MAJOR=$(printf '%s\n' "$XCODE_VERSION_OUTPUT" | awk '/^Xcode / { split($2, version, "."); print version[1]; exit }')
+          if [ "$XCODE_MAJOR" != "27" ]; then
+            echo "::error::Expected Xcode 27 at $XCODE_APP, but found ${XCODE_MAJOR:-an unknown version}."
+            exit 1
+          fi
 
       - name: Checkout code
         uses: actions/checkout@v5
@@ -69,7 +84,7 @@ jobs:
 
   test:
     name: Run Unit Tests
-    runs-on: xcode-27
+    runs-on: [self-hosted, macOS, ARM64]
     if: github.repository_owner == 'nightscout'
 
     env:
@@ -84,8 +99,20 @@ jobs:
       DERIVED_DATA: "~/Library/Developer/Xcode/DerivedData"
 
     steps:
-      - name: Select Xcode version
-        run: sudo xcode-select -s /Applications/Xcode_27.0.app/Contents/Developer
+      - name: Select Xcode 27
+        run: echo "DEVELOPER_DIR=$XCODE_APP/Contents/Developer" >> "$GITHUB_ENV"
+
+      - name: Verify Xcode version
+        run: |
+          if ! XCODE_VERSION_OUTPUT=$(xcodebuild -version 2>&1); then
+            echo "::error::Unable to run xcodebuild with XCODE_APP=$XCODE_APP: $XCODE_VERSION_OUTPUT"
+            exit 1
+          fi
+          XCODE_MAJOR=$(printf '%s\n' "$XCODE_VERSION_OUTPUT" | awk '/^Xcode / { split($2, version, "."); print version[1]; exit }')
+          if [ "$XCODE_MAJOR" != "27" ]; then
+            echo "::error::Expected Xcode 27 at $XCODE_APP, but found ${XCODE_MAJOR:-an unknown version}."
+            exit 1
+          fi
 
       - name: Checkout code
         uses: actions/checkout@v5

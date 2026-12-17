@@ -3,6 +3,9 @@ run-name: Add Identifiers (${{ github.ref_name }})
 on:
   workflow_dispatch:
 
+env:
+  XCODE_APP: /Applications/Xcode_27.app
+
 jobs:
   validate:
     name: Validate
@@ -12,8 +15,23 @@ jobs:
   identifiers:
     name: Add Identifiers
     needs: validate
-    runs-on: xcode-27
+    runs-on: [self-hosted, macOS, ARM64]
     steps:
+      - name: Select Xcode 27
+        run: echo "DEVELOPER_DIR=$XCODE_APP/Contents/Developer" >> "$GITHUB_ENV"
+
+      - name: Verify Xcode version
+        run: |
+          if ! XCODE_VERSION_OUTPUT=$(xcodebuild -version 2>&1); then
+            echo "::error::Unable to run xcodebuild with XCODE_APP=$XCODE_APP: $XCODE_VERSION_OUTPUT"
+            exit 1
+          fi
+          XCODE_MAJOR=$(printf '%s\n' "$XCODE_VERSION_OUTPUT" | awk '/^Xcode / { split($2, version, "."); print version[1]; exit }')
+          if [ "$XCODE_MAJOR" != "27" ]; then
+            echo "::error::Expected Xcode 27 at $XCODE_APP, but found ${XCODE_MAJOR:-an unknown version}."
+            exit 1
+          fi
+
       # Checks-out the repo
       - name: Checkout Repo
         uses: actions/checkout@v5
@@ -32,10 +50,6 @@ jobs:
       # Install project dependencies
       - name: Install Project Dependencies
         run: bundle install
-
-      # Sync the GitHub runner clock with the Windows time server (workaround as suggested in https://github.com/actions/runner/issues/2996)
-      - name: Sync clock
-        run: sudo sntp -sS time.windows.com
 
       # Create or update identifiers for app
       - name: Fastlane Provision

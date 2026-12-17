@@ -11,6 +11,7 @@ env:
   FASTLANE_KEY_ID: ${{ secrets.FASTLANE_KEY_ID }}
   FASTLANE_ISSUER_ID: ${{ secrets.FASTLANE_ISSUER_ID }}
   FASTLANE_KEY: ${{ secrets.FASTLANE_KEY }}
+  XCODE_APP: /Applications/Xcode_27.app
 
 jobs:
   validate:
@@ -21,11 +22,26 @@ jobs:
   create_certs:
     name: Certificates
     needs: validate
-    runs-on: xcode-27
+    runs-on: [self-hosted, macOS, ARM64]
     outputs:
       new_certificate_needed: ${{ steps.set_output.outputs.new_certificate_needed }}
 
     steps:
+      - name: Select Xcode 27
+        run: echo "DEVELOPER_DIR=$XCODE_APP/Contents/Developer" >> "$GITHUB_ENV"
+
+      - name: Verify Xcode version
+        run: |
+          if ! XCODE_VERSION_OUTPUT=$(xcodebuild -version 2>&1); then
+            echo "::error::Unable to run xcodebuild with XCODE_APP=$XCODE_APP: $XCODE_VERSION_OUTPUT"
+            exit 1
+          fi
+          XCODE_MAJOR=$(printf '%s\n' "$XCODE_VERSION_OUTPUT" | awk '/^Xcode / { split($2, version, "."); print version[1]; exit }')
+          if [ "$XCODE_MAJOR" != "27" ]; then
+            echo "::error::Expected Xcode 27 at $XCODE_APP, but found ${XCODE_MAJOR:-an unknown version}."
+            exit 1
+          fi
+
       # Checks-out the repo
       - name: Checkout Repo
         uses: actions/checkout@v5
@@ -90,9 +106,24 @@ jobs:
   nuke_certs:
       name: Nuke certificates
       needs: [validate, create_certs]
-      runs-on: xcode-27
+      runs-on: [self-hosted, macOS, ARM64]
       if: ${{ (needs.create_certs.outputs.new_certificate_needed == 'true' && vars.ENABLE_NUKE_CERTS == 'true') || vars.FORCE_NUKE_CERTS == 'true' }}
       steps:
+        - name: Select Xcode 27
+          run: echo "DEVELOPER_DIR=$XCODE_APP/Contents/Developer" >> "$GITHUB_ENV"
+
+        - name: Verify Xcode version
+          run: |
+            if ! XCODE_VERSION_OUTPUT=$(xcodebuild -version 2>&1); then
+              echo "::error::Unable to run xcodebuild with XCODE_APP=$XCODE_APP: $XCODE_VERSION_OUTPUT"
+              exit 1
+            fi
+            XCODE_MAJOR=$(printf '%s\n' "$XCODE_VERSION_OUTPUT" | awk '/^Xcode / { split($2, version, "."); print version[1]; exit }')
+            if [ "$XCODE_MAJOR" != "27" ]; then
+              echo "::error::Expected Xcode 27 at $XCODE_APP, but found ${XCODE_MAJOR:-an unknown version}."
+              exit 1
+            fi
+
         - name: Output from step id 'check_certs'
           run: echo "new_certificate_needed=${{ needs.create_certs.outputs.new_certificate_needed }}"
 
