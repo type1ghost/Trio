@@ -56,6 +56,15 @@ final class BaseTrioAlertManager: TrioAlertManager, Injectable {
     }
 
     static let managerIdentifier = "Trio"
+    // Diagnostic IDs use Trio's sound namespace, so the test exercises
+    // the same bundled tone as genuine Trio glucose alerts. Their unique
+    // prefix still keeps them out of clinical history and global snooze.
+    static let diagnosticManagerIdentifier = managerIdentifier
+
+    static func isDiagnostic(_ identifier: Alert.Identifier) -> Bool {
+        identifier.managerIdentifier == managerIdentifier &&
+            identifier.alertIdentifier.hasPrefix("critical-test.")
+    }
     static let soundsDirectoryName = "Sounds"
 
     @Injected() private var alertHistoryStorage: AlertHistoryStorage!
@@ -187,29 +196,53 @@ final class BaseTrioAlertManager: TrioAlertManager, Injectable {
         }
     }
 
-    /// Falls back to in-process AVAudioPlayer for `.critical` alerts on
-    /// builds without the Critical Alerts entitlement. iOS silently
-    /// downgrades `.criticalSoundNamed` and `.defaultCritical` to a regular
-    /// notification without the entitlement, which DnD / silent switch /
-    /// Focus modes then mute — dangerous for an overnight urgent-low.
-    /// `.playback` audio session bypasses those.
+    /// Use one audible channel for an eligible critical alert.
+    /// AlarmKit retains priority when its notification was deliberately silenced.
+    /// Otherwise, iOS's authorized native critical sound is sufficient: do not
+    /// also play the app's AVAudioPlayer volume-adjusted fallback.
     ///
-    /// Only fires for immediate-trigger alerts; delayed/repeating go
-    /// through UNNotification at fire time. No-op when muted or non-critical.
+    /// Without native Critical Alerts authorization, retain the existing
+    /// AlarmKit / in-process fallback so alarms are not silently dropped.
     private func playCriticalAudioFallbackIfNeeded(_ alert: Alert, muted: Bool) {
         guard alert.interruptionLevel == .critical, !muted else { return }
-        // Honor `playsSound: false` (alert was issued with sound: nil) —
-        // user explicitly opted out of audio on this alarm.
         guard let soundName = alert.sound?.filename else { return }
-        Task { @MainActor in
-            // AlarmKit pierces silent/Focus and survives app suspension.
-            if alarmScheduler == nil { alarmScheduler = CriticalAlertAlarmScheduler() }
-            let scheduled = alarmScheduler?.scheduleAlarm(for: alert) { [weak self] in
-                Task { @MainActor in self?.playAudioFallback(soundNamed: soundName, for: alert.identifier) }
-            } ?? false
-            guard !scheduled else { return }
-            // Fallback: in-process audio. Only sounds while Trio is running.
-            playAudioFallback(soundNamed: soundName, for: alert.identifier)
+
+        // issueAlert silences the UN sound when AlarmKit is already selected.
+        // Keep scheduling AlarmKit in that case, even if native critical
+        // notifications are also authorized.
+        if alarmKitAvailable {
+            Task { @MainActor [weak self] in
+                guard let self, self.isAlertActive(identifier: alert.identifier) else { return }
+                if self.alarmScheduler == nil { self.alarmScheduler = CriticalAlertAlarmScheduler() }
+                let scheduled = self.alarmScheduler?.scheduleAlarm(for: alert) { [weak self] in
+                    Task { @MainActor in
+                        self?.playAudioFallback(soundNamed: soundName, for: alert.identifier)
+                    }
+                } ?? false
+                guard !scheduled else { return }
+                self.playAudioFallback(soundNamed: soundName, for: alert.identifier)
+            }
+            return
+        }
+
+        // This is an asynchronous system setting, not an assumption based on
+        // an entitlement being present in the project's source plist.
+        UNUserNotificationCenter.current().getNotificationSettings { [weak self] settings in
+            guard settings.criticalAlertSetting != .enabled else {
+                debug(.alerts, "Native Critical Alerts authorized; skipping duplicate app audio")
+                return
+            }
+            Task { @MainActor [weak self] in
+                guard let self, self.isAlertActive(identifier: alert.identifier) else { return }
+                if self.alarmScheduler == nil { self.alarmScheduler = CriticalAlertAlarmScheduler() }
+                let scheduled = self.alarmScheduler?.scheduleAlarm(for: alert) { [weak self] in
+                    Task { @MainActor in
+                        self?.playAudioFallback(soundNamed: soundName, for: alert.identifier)
+                    }
+                } ?? false
+                guard !scheduled else { return }
+                self.playAudioFallback(soundNamed: soundName, for: alert.identifier)
+            }
         }
     }
 
@@ -280,13 +313,26 @@ final class BaseTrioAlertManager: TrioAlertManager, Injectable {
         queue.async {
             self.liveAlerts[effective.identifier] = effective
         }
-        recordIssued(effective)
+	        // Keep simulated test alarms out of medical alert history.
+        if !Self.isDiagnostic(effective.identifier) {
+            recordIssued(effective)
+        }
+
         // Snooze-piercing alerts keep their sound while the window is active.
         let muted = piercesSnooze ? false : muter.shouldMute(at: now)
         modalScheduler.schedule(effective)
         // AlarmKit sounds critical alerts itself; posting the notification with
         // a sound too would play the tone twice, at once.
-        let alarmKitWillSound = alarmKitAvailable
+        // A delayed critical notification must retain its native sound.
+        // AlarmKit is scheduled by the immediate path; an app may be
+        // suspended before an in-process delayed timer fires.
+        let isImmediate: Bool
+        if case .immediate = effective.trigger {
+            isImmediate = true
+        } else {
+            isImmediate = false
+        }
+        let alarmKitWillSound = isImmediate && alarmKitAvailable
             && effective.interruptionLevel == .critical
             && effective.sound?.filename != nil
             && !muted
@@ -424,6 +470,12 @@ final class BaseTrioAlertManager: TrioAlertManager, Injectable {
             let alertId = userInfo[AlertUserInfoKey.alertIdentifier.rawValue] as? String
         else { return }
         let identifier = Alert.Identifier(managerIdentifier: managerId, alertIdentifier: alertId)
+
+        // Dismissal of a simulated alert must not snooze real alarms.
+        if Self.isDiagnostic(identifier) {
+            handleAcknowledgement(identifier: identifier)
+            return
+        }
 
         // Clearing an alert is always a snooze, never a permanent dismissal:
         // the chosen duration if the user picked one, the quick 15 minutes for
@@ -597,6 +649,10 @@ extension BaseTrioAlertManager: TrioModalAlertResponder, TrioUserNotificationAle
     }
 
     func requestSnooze(identifier: Alert.Identifier, duration: TimeInterval) {
+        if Self.isDiagnostic(identifier) {
+            handleAcknowledgement(identifier: identifier)
+            return
+        }
         // Dismissal is the user's response — full ack (history + device) first.
         handleAcknowledgement(identifier: identifier)
         let untilDate = duration > 0 ? Date().addingTimeInterval(duration) : .distantPast
