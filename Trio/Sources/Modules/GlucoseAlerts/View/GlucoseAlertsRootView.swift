@@ -1,5 +1,7 @@
+import LoopKit
 import SwiftUI
 import Swinject
+import UserNotifications
 
 private enum AlertSheet: Identifiable {
     case picker
@@ -85,6 +87,8 @@ extension GlucoseAlerts {
                     .disabled(!state.cgmProvidesOwnAlerts)
                 }.listRowBackground(Color.chart)
 
+                CriticalAlertDiagnosticsSection(resolver: resolver, store: store)
+
                 SettingInputSection(
                     decimalValue: $decimalPlaceholder,
                     booleanValue: $state.glucoseBadge,
@@ -151,6 +155,7 @@ extension GlucoseAlerts {
                 store.applyUnitDefaults(state.units)
                 state.refreshCGMOwnership()
             }
+
         }
 
         private func handleSheetDismiss() {
@@ -352,6 +357,104 @@ private enum AlarmEnumDescription {
         case .always: return String(localized: "Day & Night")
         case .day: return String(localized: "Day only")
         case .night: return String(localized: "Night only")
+        }
+    }
+}
+
+// Retained manual Critical Alert diagnostics. Tests use isolated simulated alerts
+// and must never be treated as proof that future real glucose alerts will fire.
+private struct CriticalAlertDiagnosticsSection: View {
+    let resolver: Resolver
+    @ObservedObject var store: GlucoseAlertsStore
+    @State private var permissionStatus = "Checking"
+    @State private var testStatus = "Not tested"
+
+    var body: some View {
+        Section {
+            Text("iOS Critical Alerts: \(permissionStatus)")
+
+            Button("Refresh Permission Status") {
+                refreshPermission()
+            }
+
+            Button("Test Critical Alert Now") {
+                sendTest(delay: 0)
+            }
+
+            Button("Test Critical Alert in 10 Seconds") {
+                sendTest(delay: 10)
+            }
+
+            Text(testStatus)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        } header: {
+            Text("Critical Alert Diagnostics — TEST ONLY")
+        } footer: {
+            Text("Manual test only. No glucose, pump or insulin values change. The 10-second test lets you check locked-screen delivery. This does not continuously monitor real alarms.")
+        }
+        .onAppear(perform: refreshPermission)
+    }
+
+    private func refreshPermission() {
+        UNUserNotificationCenter.current().getNotificationSettings { settings in
+            let value: String
+            switch settings.criticalAlertSetting {
+            case .enabled:
+                value = "Enabled"
+            case .disabled:
+                value = "Disabled"
+            case .notSupported:
+                value = "Not supported"
+            @unknown default:
+                value = "Unknown"
+            }
+            DispatchQueue.main.async {
+                permissionStatus = value
+            }
+        }
+    }
+
+    private func sendTest(delay: TimeInterval) {
+        guard let manager = resolver.resolve(TrioAlertManager.self) else {
+            testStatus = "Cannot access Trio alert manager"
+            return
+        }
+
+        let identifier = LoopKit.Alert.Identifier(
+            managerIdentifier: BaseTrioAlertManager.diagnosticManagerIdentifier,
+            alertIdentifier: "critical-test.\(UUID().uuidString)"
+        )
+        let content = LoopKit.Alert.Content(
+            title: "TEST ONLY — Critical Alert",
+            body: "Simulated alarm; no glucose or insulin action has occurred.",
+            acknowledgeActionButtonLabel: "Dismiss"
+        )
+        let soundName = store.alerts.first(where: { $0.type == .urgentLow })?.soundFilename
+            ?? "critical.caf"
+        let trigger: LoopKit.Alert.Trigger
+        if delay > 0 {
+            trigger = .delayed(interval: delay)
+        } else {
+            trigger = .immediate
+        }
+        let alert = LoopKit.Alert(
+            identifier: identifier,
+            foregroundContent: content,
+            backgroundContent: content,
+            trigger: trigger,
+            interruptionLevel: .critical,
+            sound: .sound(name: soundName)
+        )
+
+        testStatus = delay > 0
+            ? "Test scheduled for 10 seconds. Lock your iPhone."
+            : "Test submitted. Listen for one sound."
+        manager.issueAlert(alert)
+
+        // Clear the isolated diagnostic alert without snoozing real alarms.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 45) {
+            manager.retractAlert(identifier: identifier)
         }
     }
 }
