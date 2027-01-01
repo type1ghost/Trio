@@ -729,7 +729,7 @@ private enum BoostSettingInfo {
     static let boostInsulinReqPct =
         "Percentage of the algorithm's insulin requirement that Boost's base engine delivers as an SMB. Default: 50"
     static let boostScale =
-        "Multiplier for the Boost tier doses, scaled by the profile %. When the scaled value is 3 or more, the UAM Boost tiers (3 and 4) are off. Default: 1.0"
+        "Multiplier for the Boost tier doses, scaled by the activity or inactivity profile %. Your own override percentage does not change it. When the scaled value is 3 or more, the UAM Boost tiers (3 and 4) are off. Default: 1.0"
     static let overrideHypoProtections =
         "Lets this one run raise the meal dose caps, the cumulative SMB cap, the primer and aggression, lower hypo caution, and switch on Confirm sooner and Fast-carb confirm even though your time below 70 or 54 mg/dL is over the limit that normally holds them back. Lowerings still apply, and every value stays inside its own limits. The automatic runs keep the protections."
     static let boostMaxIob =
@@ -750,7 +750,7 @@ private enum BoostSettingInfo {
     static let aggressiveEarlyConfirm =
         "Confirms a meal one cycle sooner still when its signal is confirm-strength on two consecutive cycles — the same shot, delivered a touch earlier. Because it occasionally commits to a rise that would have faded, it adds a little insulin, so it is set automatically only for users whose recent low-glucose exposure is well within target. Default OFF; auto-config turns it on where it is safe."
     static let velocityBudget =
-        "When you are above 180 mg/dL but oref calculates no extra insulin is needed, this delivers a small hold — up to 0.5 U, capped at your committed meal dose cap and your IOB headroom — to bring highs down a little faster. Excludes decelerating highs, sleep, and the post-rescue window; all hard hypo gates still apply. Default OFF. Uses the same hypo gate as the brake floor (14-day time below 63 mg/dL under 2.0% and below 70 mg/dL under 3.5%)."
+        "When you are above 180 mg/dL but oref calculates no extra insulin is needed, this delivers a small hold — up to 0.5 U, capped at your committed meal dose cap and your IOB headroom — to bring highs down a little faster. Excludes decelerating highs, sleep, exercise, and the post-rescue window, and gives half as much in the post-exercise recovery window; all hard hypo gates still apply. Default OFF. Uses the same hypo gate as the brake floor (14-day time below 63 mg/dL under 2.0% and below 70 mg/dL under 3.5%)."
     static let primerCap =
         "Fizzle-safe early primer delivered on a sustained rise during OBSERVING — gives an earlier meal response. Additive up to this base; any velocity-scaled excess is netted off the CONFIRMED commit-shot (move, not add). 0 = OFF. Auto-config derives a per-user value."
     static let primerBolusMode =
